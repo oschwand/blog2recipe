@@ -1,0 +1,34 @@
+[project]
+name = "blog2recipe"
+version = "0.1.0"
+description = "Turn recipe blog posts (story, comments and all) into a grounded list of ingredients and instructions"
+readme = "README.md"
+authors = [
+    { name = "Olivier Schwander", email = "olivier.schwander@chadok.info" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "dspy>=3.5.1",
+    "lightpanda>=1.0.10",
+    "pydantic>=2",
+    "click>=8.2",
+    "rich>=13",
+]
+
+[project.scripts]
+blog2recipe = "blog2recipe:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "network: tests that hit the real web",
+]
