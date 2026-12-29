@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>blog2recipe</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>blog2recipe</h1>
+      <p class="tagline">
+        Collez l'adresse d'une page de recette : chaque ligne extraite est coupée d'une phrase de la page,
+        et la phrase voyage avec elle.
+      </p>
+    </header>
+
+    <form id="form">
+      <label for="url">Adresse de la page</label>
+      <div class="row">
+        <input id="url" name="url" type="url" required inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="https://blog.example/chocolate-cake">
+        <button id="submit" type="submit">Extraire la recette</button>
+      </div>
+      <p class="hint">Comptez de 30 secondes à une minute : téléchargement de la page, puis deux ou trois appels au modèle.</p>
+    </form>
+
+    <p id="status" class="status" role="status" aria-live="polite" hidden>
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="status-text">Extraction en cours…</span>
+    </p>
+
+    <div id="error" class="error" role="alert" hidden>
+      <p class="message"></p>
+      <p class="hint" hidden></p>
+    </div>
+
+    <section id="result" class="result" aria-live="polite" hidden>
+      <h2 id="title"></h2>
+      <p class="meta" id="meta"></p>
+
+      <p id="no-recipe" class="empty" hidden></p>
+
+      <div id="recipe">
+        <p class="options">
+          <label><input type="checkbox" id="show-evidence"> Afficher les phrases d'origine</label>
+        </p>
+        <h3>Ingrédients</h3>
+        <ul id="ingredients" class="lines"></ul>
+        <h3>Instructions</h3>
+        <ol id="instructions" class="lines"></ol>
+      </div>
+
+      <aside id="warnings" class="warnings" hidden>
+        <h3>Avertissements</h3>
+        <ul id="warning-list"></ul>
+      </aside>
+
+      <p id="stats" class="stats"></p>
+    </section>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

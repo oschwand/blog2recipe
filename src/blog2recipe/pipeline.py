@@ -34,49 +34,51 @@ def extract_recipe(
     """Turn a URL into a report, or a saved markdown page with ``from_file=True``.
 
     The language model is ``lm``, else one built from ``model`` with
-    :func:`configure_lm`; either way it becomes DSPy's default for the extraction.
+    :func:`configure_lm`; either way it is active for the duration of the call,
+    through ``dspy.context`` rather than ``dspy.configure`` because only the
+    thread that first configured DSPy may call ``configure`` again, and this
+    function also runs from a server's worker thread.
     ``debug_dir`` receives the page text, the block previews, the report and the
     prompts sent to the model.
     """
 
     active_lm = lm if lm is not None else configure_lm(model)
-    dspy.configure(lm=active_lm)
+    with dspy.context(lm=active_lm):
+        if from_file:
+            page_text = Path(source).read_text(encoding="utf-8")
+            title_hint = None
+            strip_level = INPUT_STRIP_LEVEL
+            warnings: list[str] = []
+        else:
+            document = fetch_page(
+                source,
+                browser=browser,
+                timeout_ms=timeout_ms,
+                max_bytes=max_bytes,
+                obey_robots=obey_robots,
+                verbose=verbose,
+                on_stage=on_stage,
+            )
+            page_text = document.markdown
+            title_hint = document.title
+            strip_level = document.strip_level
+            warnings = list(document.warnings)
 
-    if from_file:
-        page_text = Path(source).read_text(encoding="utf-8")
-        title_hint = None
-        strip_level = INPUT_STRIP_LEVEL
-        warnings: list[str] = []
-    else:
-        document = fetch_page(
-            source,
-            browser=browser,
-            timeout_ms=timeout_ms,
-            max_bytes=max_bytes,
-            obey_robots=obey_robots,
-            verbose=verbose,
-            on_stage=on_stage,
-        )
-        page_text = document.markdown
-        title_hint = document.title
-        strip_level = document.strip_level
-        warnings = list(document.warnings)
+        debug = DebugDirectory(debug_dir) if debug_dir is not None else None
+        if debug is not None:
+            debug.write("page.md", page_text)
+            debug.write("blocks.txt", format_block_previews(split_blocks(page_text)))
 
-    debug = DebugDirectory(debug_dir) if debug_dir is not None else None
-    if debug is not None:
-        debug.write("page.md", page_text)
-        debug.write("blocks.txt", format_block_previews(split_blocks(page_text)))
+        extractor = RecipeExtractor()
+        # dspy types Module.__call__ as returning a Prediction; our forward returns the report.
+        report = cast(ExtractionReport, cast(object, extractor(page_text, url=source, title_hint=title_hint, on_stage=on_stage)))
+        report.warnings = warnings + report.warnings
+        report.stats.strip_level = strip_level
 
-    extractor = RecipeExtractor()
-    # dspy types Module.__call__ as returning a Prediction; our forward returns the report.
-    report = cast(ExtractionReport, cast(object, extractor(page_text, url=source, title_hint=title_hint, on_stage=on_stage)))
-    report.warnings = warnings + report.warnings
-    report.stats.strip_level = strip_level
-
-    if debug is not None:
-        debug.write("report.json", report.model_dump_json(indent=2))
-        debug.write_history()
-    return report
+        if debug is not None:
+            debug.write("report.json", report.model_dump_json(indent=2))
+            debug.write_history()
+        return report
 
 
 class DebugDirectory:

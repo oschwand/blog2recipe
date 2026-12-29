@@ -1,13 +1,14 @@
 """The command line: click for the arguments, rich for the output.
 
 ``blog2recipe URL`` and ``blog2recipe extract URL`` do the same thing: the root
-group routes an unknown first argument to ``extract``. Settings come from the
-command line, then the ``BLOG2RECIPE_*`` environment, then the configuration
-file under ``$XDG_CONFIG_HOME``, then the built-in defaults.
+group routes an unknown first argument to ``extract``. ``blog2recipe serve`` runs
+the web interface and the JSON API defined in :mod:`blog2recipe.web`. Settings
+come from the command line, then the ``BLOG2RECIPE_*`` environment, then the
+configuration file under ``$XDG_CONFIG_HOME``, then the built-in defaults.
 
-Exit codes: 0 success · 1 unexpected error · 2 usage · 3 the page could not be
-fetched · 4 no recipe found · 5 language model configuration or call failure ·
-6 configuration file error.
+Exit codes: 0 success · 1 unexpected error (or a busy port for ``serve``) · 2
+usage · 3 the page could not be fetched · 4 no recipe found · 5 language model
+configuration or call failure · 6 configuration file error.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from .fetch import DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, StageCallback
 from .pipeline import extract_recipe
 from .render import print_pretty, to_json, to_jsonl, to_markdown
 from .schema import ExtractionReport
+from .web import DEFAULT_HOST, DEFAULT_PORT, DEFAULT_REQUEST_TIMEOUT_S, WebSettings, create_app, serve as web_serve
 
 EXIT_OK = 0
 EXIT_UNEXPECTED = 1
@@ -284,6 +286,72 @@ def extract(
     raise click.exceptions.Exit(worst)
 
 
+@cli.command(name="serve")
+@_opt("--host", name="host", default=DEFAULT_HOST, show_default=True, help="Address to bind the web server to.")
+@_opt("--port", name="port", type=click.IntRange(min=1, max=65535), default=DEFAULT_PORT, show_default=True, help="Port to bind the web server to.")
+@_opt("--timeout-s", name="timeout_s", type=click.FloatRange(min=1), default=DEFAULT_REQUEST_TIMEOUT_S, show_default=True, help="Answer 504 when one extraction takes longer than this many seconds.")
+@_opt("--model", name="model", default=None, help=f"Model as provider/model (default: {DEFAULT_MODEL}, {ENV_PREFIX}_MODEL, or the configuration file).")
+@_opt("--api-base", name="api_base", default=None, help="API base URL of the model provider.")
+@_opt("--temperature", name="temperature", type=float, default=None, help="Sampling temperature; leave unset for OpenAI reasoning models.")
+@_opt("--max-tokens", name="max_tokens", type=int, default=None, help="Maximum number of tokens generated per call.")
+@_opt("--cache/--no-cache", name="cache", default=True, show_default=True, help="Cache model responses on disk.")
+@_opt("--config-path", "config_path", name="config_path", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None, help="Read the configuration from this file instead of the XDG location.")
+@_opt("-v", "--verbose", name="verbose", count=True, help="Log more: -v info, -vv debug.")
+@click.pass_context
+def serve(
+    ctx: click.Context,
+    host: str,
+    port: int,
+    timeout_s: float,
+    model: str | None,
+    api_base: str | None,
+    temperature: float | None,
+    max_tokens: int | None,
+    cache: bool,
+    config_path: Path | None,
+    verbose: int,
+) -> None:
+    """Serve the web interface and the JSON API (POST /api/extract) until interrupted.
+
+    One extraction runs at a time, on a single worker thread; the interface
+    lives at http://host:port and the API documentation at /docs.
+    """
+
+    try:
+        config = load_config(config_path)
+    except ConfigError as error:
+        raise ConfigCliError(str(error), hint="fix the file, or pass --config-path") from error
+    apply_config(ctx, {name: value for name, value in _config_values(config).items() if name in ctx.params})
+
+    _setup_logging(verbose, no_color=False)
+    injected = ctx.obj if isinstance(ctx.obj, dict) else {}
+    lm = injected.get("lm")
+    if lm is None:
+        try:
+            lm = configure_lm(
+                ctx.params["model"],
+                api_base=ctx.params["api_base"],
+                temperature=ctx.params["temperature"],
+                max_tokens=ctx.params["max_tokens"],
+                cache=ctx.params["cache"],
+            )
+        except ExtractionError as error:
+            raise LMCliError(str(error), hint=error.hint) from error
+
+    settings = WebSettings(
+        lm=lm,
+        timeout_ms=config.fetch.timeout_ms,
+        max_bytes=config.fetch.max_bytes,
+        obey_robots=config.fetch.obey_robots,
+        request_timeout_s=timeout_s,
+    )
+    click.echo(f"blog2recipe web interface on http://{host}:{port} (Ctrl+C to stop)", err=True)
+    try:
+        web_serve(create_app(settings), host=host, port=port)
+    except SystemExit as error:
+        raise click.exceptions.Exit(EXIT_OK if error.code in (None, 0) else EXIT_UNEXPECTED) from None
+
+
 @cli.group(name="config")
 def config() -> None:
     """Show or create the configuration file."""
@@ -334,4 +402,5 @@ __all__ = [
     "EXIT_USAGE",
     "cli",
     "extract",
+    "serve",
 ]

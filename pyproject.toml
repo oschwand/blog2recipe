@@ -8,11 +8,14 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
-    "dspy>=3.5.1",
+    "dspy[litellm]>=3.5.1",
     "lightpanda>=1.0.10",
     "pydantic>=2",
     "click>=8.2",
     "rich>=13",
+    "litellm>=1.115.1",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [project.scripts]

@@ -7,6 +7,7 @@ whichever adapter is configured (DSPy 3.5 defaults to XMLAdapter).
 from dspy.adapters.types.reasoning import Reasoning
 
 from blog2recipe.extract import ExtractRecipe, LocateRecipe, RegroundItems
+from blog2recipe.schema import ExtractionReport, ExtractionStats, Ingredient, Instruction, Recipe
 from blog2recipe.text import split_blocks
 from tests.fakes import completion
 
@@ -84,3 +85,18 @@ def repaired(*items: dict[str, str]) -> str:
 
 def happy_path(page: str = PAGE) -> list[str]:
     return [located(page, "Ingredients", "Instructions"), extracted()]
+
+
+def canned_report(url: str = "https://blog.example/cake") -> ExtractionReport:
+    """A well-formed report with one ingredient and one step, for tests that do not run the model."""
+
+    return ExtractionReport(
+        url=url,
+        recipe=Recipe(
+            title="Grandma's chocolate cake",
+            url=url,
+            ingredients=[Ingredient(text="200 g dark chocolate", evidence="200g dark chocolate (the good stuff, 70%)")],
+            instructions=[Instruction(step=1, text="Preheat your oven to 180°C.", evidence="Preheat your oven to 180°C.")],
+        ),
+        stats=ExtractionStats(blocks=5, recipe_block_ids=[1, 2], raw_items=2, kept_items=2),
+    )

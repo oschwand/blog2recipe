@@ -1,9 +1,12 @@
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
 from blog2recipe.errors import ExtractionError
 from blog2recipe.extract import RecipeExtractor, configure_lm
+from blog2recipe.pipeline import extract_recipe
 from tests.fakes import ScriptedLM
 from tests.scripting import (
     BUTTER,
@@ -163,3 +166,20 @@ def test_configure_lm_picks_model_from_argument_env_or_default(monkeypatch: pyte
 def test_configure_lm_translates_configuration_errors():
     with pytest.raises(ExtractionError, match="temperature"):
         configure_lm("openai/gpt-5", temperature=0.2, cache=False)
+
+
+@pytest.fixture
+def page_file(tmp_path: Path) -> Path:
+    path = tmp_path / "page.md"
+    path.write_text(PAGE, encoding="utf-8")
+    return path
+
+
+def test_extract_recipe_runs_from_another_thread(configure_lm: Callable[..., ScriptedLM], page_file: Path):
+    lm = configure_lm(*happy_path())
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        report = pool.submit(extract_recipe, str(page_file), lm=lm, from_file=True).result(timeout=30)
+
+    assert report.recipe is not None
+    assert report.recipe.title == "Grandma's chocolate cake"

@@ -10,22 +10,9 @@ import blog2recipe.cli as cli_module
 from blog2recipe.cli import EXIT_FETCH, EXIT_LM, EXIT_NO_RECIPE, EXIT_OK, EXIT_UNEXPECTED, EXIT_USAGE, EXIT_CONFIG, cli
 from blog2recipe.config import config_path
 from blog2recipe.errors import ExtractionError, FetchError
-from blog2recipe.schema import ExtractionReport, ExtractionStats, Ingredient, Instruction, Recipe
+from blog2recipe.schema import ExtractionReport
 from tests.fakes import ScriptedLM
-from tests.scripting import PAGE, happy_path, located
-
-
-def _canned_report(url: str = "https://blog.example/cake") -> ExtractionReport:
-    return ExtractionReport(
-        url=url,
-        recipe=Recipe(
-            title="Grandma's chocolate cake",
-            url=url,
-            ingredients=[Ingredient(text="200 g dark chocolate", evidence="200g dark chocolate (the good stuff, 70%)")],
-            instructions=[Instruction(step=1, text="Preheat your oven to 180°C.", evidence="Preheat your oven to 180°C.")],
-        ),
-        stats=ExtractionStats(blocks=5, recipe_block_ids=[1, 2], raw_items=2, kept_items=2),
-    )
+from tests.scripting import PAGE, canned_report, happy_path, located
 
 
 @pytest.fixture
@@ -147,7 +134,7 @@ def test_a_bare_url_is_routed_to_extract(
 
     def fake_extract(source: str, **kwargs: Any) -> ExtractionReport:
         seen.append(source)
-        return _canned_report(source)
+        return canned_report(source)
 
     monkeypatch.setattr(cli_module, "extract_recipe", fake_extract)
 
@@ -166,7 +153,7 @@ def test_fetch_failure_on_one_page_does_not_stop_the_others(
     def fake_extract(source: str, **kwargs: Any) -> ExtractionReport:
         if source.endswith("missing"):
             raise FetchError(source, "HTTP 404", http_status=404)
-        return _canned_report(source)
+        return canned_report(source)
 
     monkeypatch.setattr(cli_module, "extract_recipe", fake_extract)
 
@@ -198,7 +185,7 @@ def test_config_file_fills_options_left_at_their_default(
     config_file = xdg_config / "blog2recipe" / "config.toml"
     config_file.parent.mkdir(parents=True)
     config_file.write_text('[llm]\nmodel = "config/model"\n\n[output]\nformat = "markdown"\nno_evidence = true\n', encoding="utf-8")
-    monkeypatch.setattr(cli_module, "extract_recipe", lambda source, **kwargs: _canned_report(source))
+    monkeypatch.setattr(cli_module, "extract_recipe", lambda source, **kwargs: canned_report(source))
     captured: list[str | None] = []
 
     def fake_configure_lm(model: str | None = None, **kwargs: Any) -> ScriptedLM:
@@ -221,7 +208,7 @@ def test_model_precedence_is_cli_then_environment_then_file(
     config_file = xdg_config / "blog2recipe" / "config.toml"
     config_file.parent.mkdir(parents=True)
     config_file.write_text('[llm]\nmodel = "config/model"\n', encoding="utf-8")
-    monkeypatch.setattr(cli_module, "extract_recipe", lambda source, **kwargs: _canned_report(source))
+    monkeypatch.setattr(cli_module, "extract_recipe", lambda source, **kwargs: canned_report(source))
     captured: list[str | None] = []
 
     def fake_configure_lm(model: str | None = None, **kwargs: Any) -> ScriptedLM:
@@ -295,3 +282,86 @@ def test_config_show_without_a_file_points_at_the_default_location(runner: CliRu
     assert str(config_path()) in result.stdout
     assert "Not found" in result.stdout
     assert '"model": null' in result.stdout
+
+
+def test_serve_help_lists_its_options(runner: CliRunner):
+    result = runner.invoke(cli, ["serve", "--help"])
+
+    assert result.exit_code == EXIT_OK
+    for option in ("--host", "--port", "--timeout-s", "--model"):
+        assert option in result.stdout
+
+
+def test_serve_exits_6_on_a_broken_config(runner: CliRunner, xdg_config: Path):
+    config_file = xdg_config / "blog2recipe" / "config.toml"
+    config_file.parent.mkdir(parents=True)
+    config_file.write_text("[llm\nmodel = \n", encoding="utf-8")
+
+    result = runner.invoke(cli, ["serve"], obj={"lm": ScriptedLM([])}, catch_exceptions=False)
+
+    assert result.exit_code == EXIT_CONFIG
+    assert "invalid TOML" in result.stderr
+
+
+def test_serve_hands_the_app_to_uvicorn(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    xdg_config: Path,
+    configure_lm: Callable[..., ScriptedLM],
+):
+    config_file = xdg_config / "blog2recipe" / "config.toml"
+    config_file.parent.mkdir(parents=True)
+    config_file.write_text('[fetch]\ntimeout_ms = 1234\nobey_robots = true\n', encoding="utf-8")
+    lm = configure_lm()
+    captured: dict[str, Any] = {}
+
+    def fake_serve(app: Any, *, host: str, port: int) -> None:
+        captured.update(app=app, host=host, port=port)
+
+    monkeypatch.setattr(cli_module, "web_serve", fake_serve)
+
+    result = runner.invoke(
+        cli,
+        ["serve", "--host", "0.0.0.0", "--port", "9000", "--timeout-s", "42", "--model", "openai/gpt-4o"],
+        obj={"lm": lm},
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == EXIT_OK
+    assert captured["host"] == "0.0.0.0"
+    assert captured["port"] == 9000
+    settings = captured["app"].state.settings
+    assert settings.lm is lm
+    assert settings.request_timeout_s == 42.0
+    assert settings.timeout_ms == 1234
+    assert settings.obey_robots is True
+    assert "http://0.0.0.0:9000" in result.stderr
+
+
+def test_serve_builds_the_model_when_none_is_injected(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, xdg_config: Path, configure_lm: Callable[..., ScriptedLM]
+):
+    captured: list[tuple[str | None, dict[str, Any]]] = []
+
+    def fake_configure_lm(model: str | None = None, **kwargs: Any) -> ScriptedLM:
+        captured.append((model, kwargs))
+        return configure_lm()
+
+    monkeypatch.setattr(cli_module, "configure_lm", fake_configure_lm)
+    monkeypatch.setattr(cli_module, "web_serve", lambda app, *, host, port: None)
+
+    result = runner.invoke(cli, ["serve", "--model", "cli/model", "--no-cache", "--temperature", "0.3"], catch_exceptions=False)
+
+    assert result.exit_code == EXIT_OK
+    assert captured == [("cli/model", {"api_base": None, "temperature": 0.3, "max_tokens": None, "cache": False})]
+
+
+def test_serve_reports_a_startup_failure_as_exit_1(runner: CliRunner, monkeypatch: pytest.MonkeyPatch):
+    def failing_serve(app: Any, *, host: str, port: int) -> None:
+        raise SystemExit(3)
+
+    monkeypatch.setattr(cli_module, "web_serve", failing_serve)
+
+    result = runner.invoke(cli, ["serve"], obj={"lm": ScriptedLM([])}, catch_exceptions=False)
+
+    assert result.exit_code == EXIT_UNEXPECTED

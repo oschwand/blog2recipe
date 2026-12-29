@@ -2,7 +2,8 @@
 
 Guidance for agents working in this repository. Everything below was observed in
 the installed dependencies (`lightpanda 1.0.10`, `dspy 3.5.1`, `click 8.5`,
-`rich 15`); re-check it after a dependency upgrade.
+`rich 15`, `fastapi 0.170`, `starlette 1.11`, `uvicorn 0.58`); re-check it after
+a dependency upgrade.
 
 ## What this is
 
@@ -23,6 +24,10 @@ is cut from a verbatim sentence of the page. Pipeline, in order:
    syntax from the lines that reach the output.
 4. `pipeline.py` ties fetch + extract together and fills `--debug-dir`.
 5. `render.py` (rich tables / markdown / json) and `cli.py` (click) present it.
+6. `web.py` serves the same pipeline to a browser: the static files in
+   `static/` (vanilla HTML/CSS/JS, French, no build step) and `POST
+   /api/extract`, which returns the `ExtractionReport` as JSON. `cli.py serve`
+   runs it with uvicorn.
 
 ## Commands
 
@@ -33,6 +38,8 @@ uv run pytest tests/test_extract.py -q    # one file
 uvx basedpyright --level error --pythonpath .venv/bin/python src tests
 uv run blog2recipe --help
 uv run blog2recipe --input tests/fixtures/recipe_blog.html   # needs a real model key
+uv run blog2recipe serve --port 8000                        # the web interface; /api/extract needs a real model key
+uv build --out-dir /tmp/dist && unzip -l /tmp/dist/*.whl | grep static/   # the static files ship in the wheel
 ```
 
 Library import of a predictor needs an LM: tests inject `tests/fakes.ScriptedLM`.
@@ -46,7 +53,10 @@ Library import of a predictor needs an LM: tests inject `tests/fakes.ScriptedLM`
 - `tests/fakes.py`: `ScriptedLM` (a `dspy.BaseLM` with a scripted engine) and
   `completion()` which renders canned answers with DSPy's active adapter.
 - `tests/scripting.py`: the sample page and the canned answers used by the
-  extractor and CLI tests.
+  extractor and CLI tests, plus `canned_report()` (a report without a model).
+- `src/blog2recipe/static/` is served by `web.py` and shipped by `uv_build`
+  like any other file under the module (nothing to declare); `Path(__file__)`
+  locates it, so it works for editable and wheel installs alike.
 
 ## Gotchas: Lightpanda
 
@@ -83,8 +93,12 @@ Library import of a predictor needs an LM: tests inject `tests/fakes.ScriptedLM`
   `Signature.instructions` and pydantic silently drops the `OutputField`, which
   fails later with "must be declared with InputField or OutputField". The
   extraction signature uses `steps`.
-- Predictors are keyword-only. `dspy.configure(lm=...)` may only be called from
-  the thread that first called it (fine in the CLI and in pytest).
+- Predictors are keyword-only. `dspy.configure(lm=...)` **raises `RuntimeError`**
+  from any thread but the first one that configured DSPy in the process
+  (`dspy/dsp/utils/settings.py::_ensure_configure_allowed`; the owner thread is
+  never reset, and in pytest it is the main thread). That is why
+  `pipeline.extract_recipe` wraps its body in `dspy.context(lm=...)`, which any
+  thread may use; never call `dspy.configure` from a worker thread.
 - A parse failure raises `AdapterParseError`, and `ChatAdapter`/`XMLAdapter`
   automatically retry once through `JSONAdapter`, which **consumes another LM
   call**: a scripted LM needs one more canned answer than you would expect.
@@ -123,7 +137,51 @@ Library import of a predictor needs an LM: tests inject `tests/fakes.ScriptedLM`
 - `CliRunner` streams are not terminals: rich wraps at 80 columns, so print
   paths and JSON with `soft_wrap=True` or `click.echo`.
 
+## Gotchas: the web server (FastAPI, Starlette, uvicorn)
+
+- **One worker thread.** `ExtractWorker` runs every extraction on a
+  `ThreadPoolExecutor(max_workers=1)`; the endpoint is `async def` and awaits
+  `run_in_executor`. A sync `def` endpoint would run on Starlette's threadpool
+  and silently break the one-at-a-time guarantee
+  (`test_extractions_run_on_a_single_worker_thread`). `max_pending` requests may
+  wait for the thread; the next one gets `429` + `Retry-After`.
+- `asyncio.wait_for` on the executor future only abandons the wait: the thread
+  finishes the stale job before taking the next one, and the slot is released
+  as soon as the client got its `504`.
+- Route order: API routes and `/` are defined before `app.mount("/static", ...)`;
+  a `Mount("/")` would swallow every route declared after it. `/` is an
+  explicit `FileResponse`, `/static/*` a `StaticFiles(directory=STATIC_DIR)` that
+  raises at `create_app` time when the directory is missing.
+- One error shape. `ApiError(status, code, message, hint=..., extra=...)` raised
+  in the endpoint is rendered by an `exception_handler` as
+  `{"error": {...}}`; `RequestValidationError` is reshaped the same way with
+  `400` and `code: "validation"`. FastAPI's loc for a body that is not JSON is
+  `("body", 0)`: `_validation_message` keeps only the string parts of `loc`
+  minus `body`, so that one reads `body: JSON decode error`. `HttpUrl`
+  normalizes bare origins (`https://example.com` -> `https://example.com/`).
+- `cli.py` imports `serve as web_serve` from `.web`, not `from . import web`:
+  the latter is an import cycle for pyright because `main()` imports `cli`
+  lazily. Tests monkeypatch `cli_module.web_serve`; uvicorn exits 3 on a busy
+  port, which `serve` maps to exit 1.
+- `serve` has no flags for the `[fetch]` settings: `WebSettings` reads
+  `config.fetch` directly, and `apply_config` only fills the names present in
+  `ctx.params`.
+- `TestClient` runs the app on an anyio portal thread; `with TestClient(app)` runs
+  the lifespan (which closes the worker), and two threads may share one client
+  (the `429` test). `response_model=ExtractionReport` re-validates the pydantic
+  report, so the JSON matches `render.to_json` exactly.
+- The interface never interprets model text: `static/app.js` builds nodes with
+  `textContent` only, and sets the source link's `href` only for http(s) URLs.
+  `[hidden]` is forced to `display: none` in the stylesheet because `.status`
+  sets `display: flex`.
+
 ## Testing conventions
+
+- Web tests (`tests/test_web.py`) inject a fake extractor through
+  `create_app(settings, extract=fake)`; only the last one runs the real pipeline
+  (fixture HTTP server + `ScriptedLM`) through the worker thread.
+- `serve` is tested through `CliRunner` with `web_serve` monkeypatched, never by
+  binding a port.
 
 - Grounding rules change in `text.py` first, with a unit test in
   `tests/test_text.py`.
