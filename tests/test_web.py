@@ -5,11 +5,15 @@ a model, except for the last one, which drives the real pipeline through the
 worker thread with a scripted model and the fixture HTTP server.
 """
 
+import importlib
 import threading
 import time
+import tomllib
+from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from blog2recipe.errors import ExtractionError, FetchError
@@ -182,19 +186,13 @@ def test_a_queue_that_is_full_answers_429():
     assert first["response"].status_code == 200
 
 
-def test_the_asgi_entry_point_named_in_pyproject_is_a_fastapi_app():
-    import tomllib
-    from pathlib import Path
+def test_the_entry_point_named_in_pyproject_is_a_fastapi_app():
+    root = Path(__file__).parent.parent
+    entrypoint = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["vercel"]["entrypoint"]
+    module, _, variable = entrypoint.partition(":")
 
-    from blog2recipe import asgi
-    from fastapi import FastAPI
-
-    pyproject = Path(__file__).parent.parent / "pyproject.toml"
-    module, _, variable = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["vercel"]["entrypoint"].partition(":")
-
-    assert module == asgi.__name__
-    assert variable == "app"
-    assert isinstance(asgi.app, FastAPI)
+    assert (root / Path(*module.split(".")).with_suffix(".py")).is_file()
+    assert isinstance(getattr(importlib.import_module(module), variable), FastAPI)
 
 
 def test_the_real_pipeline_runs_through_the_worker(http_server: str):

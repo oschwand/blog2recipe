@@ -57,6 +57,11 @@ Library import of a predictor needs an LM: tests inject `tests/fakes.ScriptedLM`
 - `src/blog2recipe/static/` is served by `web.py` and shipped by `uv_build`
   like any other file under the module (nothing to declare); `Path(__file__)`
   locates it, so it works for editable and wheel installs alike.
+- `asgi.py` at the repository root is Vercel's entry point: `tool.vercel.entrypoint`
+  in `pyproject.toml` names it `asgi:app`, because Vercel resolves the module to a
+  file of the repository (an installed module such as `blog2recipe.asgi` is
+  rejected as "no matching module file"). It builds the application of `serve`
+  from the environment, and stays outside the package.
 
 ## Gotchas: Lightpanda
 
