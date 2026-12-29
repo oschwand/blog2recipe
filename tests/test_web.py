@@ -182,6 +182,21 @@ def test_a_queue_that_is_full_answers_429():
     assert first["response"].status_code == 200
 
 
+def test_the_asgi_entry_point_named_in_pyproject_is_a_fastapi_app():
+    import tomllib
+    from pathlib import Path
+
+    from blog2recipe import asgi
+    from fastapi import FastAPI
+
+    pyproject = Path(__file__).parent.parent / "pyproject.toml"
+    module, _, variable = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["vercel"]["entrypoint"].partition(":")
+
+    assert module == asgi.__name__
+    assert variable == "app"
+    assert isinstance(asgi.app, FastAPI)
+
+
 def test_the_real_pipeline_runs_through_the_worker(http_server: str):
     url = f"{http_server}/recipe_blog.html"
     document = fetch_page(url)
