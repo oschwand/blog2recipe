@@ -39,6 +39,7 @@ def test_serves_the_interface_and_its_assets(settings: WebSettings):
     with _client(settings) as client:
         page = client.get("/")
         script = client.get("/static/app.js")
+        style = client.get("/static/style.css")
         missing = client.get("/static/nope.js")
         health = client.get("/api/health")
 
@@ -47,6 +48,9 @@ def test_serves_the_interface_and_its_assets(settings: WebSettings):
     assert '<form id="form">' in page.text
     assert script.status_code == 200
     assert "javascript" in script.headers["content-type"]
+    assert style.status_code == 200
+    assert "css" in style.headers["content-type"]
+    assert "@media print" in style.text
     assert missing.status_code == 404
     assert health.status_code == 200
     assert health.json()["status"] == "ok"

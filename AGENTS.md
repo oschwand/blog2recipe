@@ -179,6 +179,24 @@ Library import of a predictor needs an LM: tests inject `tests/fakes.ScriptedLM`
   `textContent` only, and sets the source link's `href` only for http(s) URLs.
   `[hidden]` is forced to `display: none` in the stylesheet because `.status`
   sets `display: flex`.
+- Printing: `@media print` at the end of `static/style.css` hides the header
+  (title and tagline), the form, the status line and the evidence checkbox,
+  drops every background, resets the text colours to the light palette and
+  keeps `h2`/`h3` with what follows. Evidence still follows the checkbox. In
+  their place a print-only `<footer>` (`display: none` on screen) ends the
+  sheet with `blog2recipe · <address of this instance>`: `app.js` fills it
+  from `window.location.origin` at startup, so it prints even before any
+  extraction, and not at all without JavaScript since it stays `hidden`.
+  Lightpanda cannot preview print media. Check with the real files: copy them
+  as the server lays them out (`index.html`, `static/app.js`,
+  `static/style.css`) into a directory, serve it with `python3 -m http.server`
+  (`origin` is `null` under `file://`), stub `window.fetch` in an inline
+  script before `app.js` to return a report and call `form.requestSubmit()`
+  on `DOMContentLoaded`, then run
+  `chromium --headless=new --disable-gpu --virtual-time-budget=3000 --no-pdf-header-footer --print-to-pdf=x.pdf http://127.0.0.1:PORT/page.html`
+  and `pdftotext -layout x.pdf -`. Headless Chromium printed light colours
+  even under `--force-dark-mode`, so the palette reset is for engines that
+  carry the dark scheme into print and could not be checked there.
 
 ## Testing conventions
 

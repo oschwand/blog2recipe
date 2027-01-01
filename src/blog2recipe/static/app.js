@@ -21,6 +21,7 @@
   const warnings = byId("warnings");
   const warningList = byId("warning-list");
   const stats = byId("stats");
+  const footer = byId("footer");
 
   const LABELS = {
     validation: "Requête invalide",
@@ -128,6 +129,9 @@
     warnings.hidden = list.length === 0;
     stats.textContent = summary(report.stats || {});
   }
+
+  footer.textContent = `blog2recipe · ${window.location.origin}`;
+  footer.hidden = false;
 
   showEvidence.addEventListener("change", () => {
     result.classList.toggle("with-evidence", showEvidence.checked);
